@@ -276,6 +276,14 @@
   .search-info .si-out .si-od{color:var(--sky-ink-2); margin-right:5px}
   .search-info .si-out.gs-click{cursor:pointer; border-radius:5px; margin:0 -4px; padding:1px 4px}
   .search-info .si-out.gs-click:hover{background:rgba(255,255,255,.08)}
+  .search-info.si-golf{width:266px}
+  .search-info .si-grlist{margin-top:5px; border-top:1px solid var(--sky-line); padding-top:5px; display:flex; flex-direction:column; gap:4px; max-height:320px; overflow-y:auto}
+  .search-info .si-gr{border-radius:6px; margin:0 -4px; padding:3px 5px; cursor:pointer}
+  .search-info .si-gr:hover{background:rgba(255,255,255,.08)}
+  .search-info .si-grh{font-size:11.5px; color:var(--sky-ink); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .search-info .si-grh .si-od{color:var(--sky-ink-2); margin-right:5px}
+  .search-info .si-grp{font-size:11px; color:var(--sky-ink-2); font-variant-numeric:tabular-nums; margin-top:1px; display:flex; flex-wrap:wrap; gap:4px 8px}
+  .search-info .si-grp .sig-p.win{color:#6FD69A; font-weight:800}
   .sky-tip .st-v{font-size:12px; font-weight:700; color:var(--sky-ink)}
   .sky-tip .st-b{font-size:11.5px; color:#8FE0AC; margin-top:1px; font-variant-numeric:tabular-nums}
   .sky-tip .st-b .st-nm{color:var(--sky-ink)}
@@ -1871,6 +1879,8 @@
   var siHideFor=null;   // 닫기(×) 누른 검색어 — 검색어가 바뀌면 다시 표시
   function renderSearchInfo(){
     var el=$("#searchInfo"); if(!el) return;
+    el.classList.remove("si-golf");
+    if(!hideGolf && searchQ && searchAnchors.length>=2 && siHideFor!==searchQ){ renderSharedGolfRounds(el); return; }   // 골프 ON + 여러 명 → 함께한 라운딩 팝업
     if(!(searchQ && searchAnchors.length===1) || siHideFor===searchQ){ el.hidden=true; el.innerHTML=""; return; }
     var name=searchAnchors[0], w=0,l=0,d=0,x=0,sc=0,myTot=0,thTot=0, byYear={}, noScore=[];
     state.entries.forEach(function(e){ roundsOf(e).forEach(function(r){
@@ -1897,6 +1907,32 @@
     }
     el.innerHTML=html;
     el.hidden=false;
+    var _xb=el.querySelector(".si-close"); if(_xb) _xb.onclick=function(){ siHideFor=searchQ; el.hidden=true; };
+    Array.prototype.forEach.call(el.querySelectorAll(".gs-click"), function(row){ row.onclick=function(){ var e=existingFor(row.getAttribute("data-date")); if(e) editEntry(e); }; });
+  }
+  // 골프 ON + 여러 명 검색 → 그들이 모두 함께한 라운딩 목록 팝업
+  function renderSharedGolfRounds(el){
+    var names=searchAnchors.slice(), rows=[];
+    state.entries.forEach(function(e){ roundsOf(e).forEach(function(r){
+      if(!(state.golf && state.golf[r.place])) return;   // 실제 골프장만
+      var parts={}; Object.keys(r.scores||{}).forEach(function(k){ parts[k]=1; });
+      var mp=(r.slot!=null && e.meals && e.meals[r.slot] && e.meals[r.slot].people)||[]; mp.forEach(function(n){ parts[n]=1; });
+      if(!names.every(function(n){ return parts[n]; })) return;   // 검색 인물 전원이 참여한 라운드만
+      rows.push({date:e.date||"", place:r.place||"(장소)", scores:r.scores||{}, parts:parts});
+    }); });
+    rows.sort(byDateDesc);
+    el.classList.add("si-golf"); el.hidden=false;
+    var head='<button class="si-close" aria-label="닫기">&times;</button><div class="si-h"><b>'+names.map(esc).join(" · ")+'</b> 함께한 라운딩'+(rows.length?' '+rows.length+'회':'')+'</div>';
+    if(!rows.length){ el.innerHTML=head+'<div class="si-none">함께한 골프 기록이 없어요.</div>'; var _x0=el.querySelector(".si-close"); if(_x0) _x0.onclick=function(){ siHideFor=searchQ; el.hidden=true; }; return; }
+    var body=rows.map(function(o){
+      var who=["나"].concat(names).filter(function(nm,i,a){ return a.indexOf(nm)===i; });   // 나 + 검색 인물(중복 제거)
+      var sc=who.map(function(nm){ var v=o.scores[nm]; var num=(v!=null&&v!==""&&!isNaN(+v))?+v:null; return {nm:nm, v:num}; });
+      var nums=sc.filter(function(s){return s.v!=null;}).map(function(s){return s.v;}), mn=nums.length?Math.min.apply(null,nums):null;
+      sc.sort(function(a,b){ if(a.v==null&&b.v==null)return 0; if(a.v==null)return 1; if(b.v==null)return -1; return a.v-b.v; });
+      var sstr=sc.map(function(s){ return '<span class="sig-p'+(s.v!=null&&s.v===mn?" win":"")+'">'+esc(s.nm)+(s.v!=null?" "+s.v:"")+'</span>'; }).join(" ");
+      return '<div class="si-gr gs-click" data-date="'+o.date+'" title="이 날짜 기록 수정"><div class="si-grh"><span class="si-od">'+(o.date?o.date.slice(2).replace(/-/g,"."):"")+'</span>'+esc(o.place)+'</div><div class="si-grp">'+sstr+'</div></div>';
+    }).join("");
+    el.innerHTML=head+'<div class="si-grlist">'+body+'</div>';
     var _xb=el.querySelector(".si-close"); if(_xb) _xb.onclick=function(){ siHideFor=searchQ; el.hidden=true; };
     Array.prototype.forEach.call(el.querySelectorAll(".gs-click"), function(row){ row.onclick=function(){ var e=existingFor(row.getAttribute("data-date")); if(e) editEntry(e); }; });
   }
