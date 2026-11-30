@@ -1965,7 +1965,7 @@
     var modal=document.createElement("div"); modal.className="modal gsm-modal";
     modal.innerHTML='<button class="x gsm-x" aria-label="닫기">&times;</button>'+
       '<div class="gsm-title">'+titleTxt+'</div>'+
-      '<div class="gsm-wins"><span class="gsm-wlbl">🏆 1등</span>'+winsHtml+'</div>'+
+      '<div class="gsm-wins">'+winsHtml+'</div>'+
       '<div class="gsm-list">'+listHtml+'</div>';
     back.appendChild(modal); document.body.appendChild(back); golfSharedKey=searchQ;
     function close(){ siHideFor=searchQ; closeGolfSharedModal(); }
