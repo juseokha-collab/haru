@@ -276,20 +276,23 @@
   .search-info .si-out .si-od{color:var(--sky-ink-2); margin-right:5px}
   .search-info .si-out.gs-click{cursor:pointer; border-radius:5px; margin:0 -4px; padding:1px 4px}
   .search-info .si-out.gs-click:hover{background:rgba(255,255,255,.08)}
-  .gsm-modal{max-width:500px; max-height:82vh; display:flex; flex-direction:column; position:relative; padding:18px 18px 14px}
+  .gsm-modal{max-width:520px; max-height:82vh; display:flex; flex-direction:column; position:relative; padding:16px 16px 13px}
   .gsm-modal .gsm-x{position:absolute; top:10px; right:12px}
-  .gsm-title{font-size:15px; font-weight:800; color:var(--ink); padding-right:22px; margin-bottom:9px}
-  .gsm-wins{display:flex; flex-wrap:wrap; align-items:center; gap:5px 14px; font-size:13px; color:var(--ink-2); background:var(--surface-2); border:1px solid var(--border); border-radius:9px; padding:7px 11px; margin-bottom:11px; font-variant-numeric:tabular-nums}
-  .gsm-wins .gsm-wlbl{font-size:11px; color:var(--ink-3); font-weight:700}
-  .gsm-wins .gsm-win i{font-style:normal; color:var(--ink); font-weight:700; margin-right:2px}
-  .gsm-list{overflow-y:auto; display:flex; flex-direction:column; gap:1px}
-  .gsm-row{font-size:13px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:5px 7px; border-radius:7px; cursor:pointer; font-variant-numeric:tabular-nums}
-  .gsm-row:hover{background:var(--surface-2)}
-  .gsm-row .gsm-d{color:var(--ink-3); margin-right:6px}
-  .gsm-row .gsm-pl{color:var(--ink-2); font-weight:600; margin-right:9px}
-  .gsm-row .gsm-sc .gsm-p{margin-right:9px}
-  .gsm-row .gsm-sc .gsm-p.win{color:#2f8f52; font-weight:800}
-  .gsm-empty{font-size:12.5px; color:var(--ink-3); padding:10px 4px}
+  .gsm-title{font-size:13.5px; font-weight:800; color:var(--ink); padding-right:22px; margin-bottom:8px}
+  .gsm-wins{display:flex; flex-wrap:nowrap; align-items:center; gap:4px 11px; font-size:11.5px; color:var(--ink-2); background:var(--surface-2); border:1px solid var(--border); border-radius:9px; padding:6px 10px; margin-bottom:10px; font-variant-numeric:tabular-nums; white-space:nowrap; overflow-x:auto}
+  .gsm-wins .gsm-wlbl{font-size:10px; color:var(--ink-3); font-weight:700; flex:none}
+  .gsm-wins .gsm-win{flex:none}
+  .gsm-wins .gsm-win i{font-style:normal; color:var(--ink); font-weight:700; margin-right:1px}
+  .gsm-list{overflow:auto}
+  .gsm-tbl{border-collapse:collapse; font-variant-numeric:tabular-nums}
+  .gsm-tbl tr.gsm-row{cursor:pointer}
+  .gsm-tbl tr.gsm-row:hover td{background:var(--surface-2)}
+  .gsm-tbl td{font-size:11.5px; color:var(--ink); white-space:nowrap; text-align:left; padding:3.5px 11px 3.5px 0}
+  .gsm-tbl td:first-child{border-top-left-radius:6px; border-bottom-left-radius:6px; padding-left:6px}
+  .gsm-tbl td.gsm-d{color:var(--ink-3)}
+  .gsm-tbl td.gsm-pl{color:var(--ink-2); font-weight:600}
+  .gsm-tbl td.gsm-p.win{color:#2f8f52; font-weight:800}
+  .gsm-empty{font-size:11.5px; color:var(--ink-3); padding:10px 4px}
   .sky-tip .st-v{font-size:12px; font-weight:700; color:var(--sky-ink)}
   .sky-tip .st-b{font-size:11.5px; color:#8FE0AC; margin-top:1px; font-variant-numeric:tabular-nums}
   .sky-tip .st-b .st-nm{color:var(--sky-ink)}
@@ -1927,8 +1930,8 @@
   function renderSharedGolfRounds(){
     if(siHideFor===searchQ){ closeGolfSharedModal(); return; }   // 이 검색어로 닫았으면 다시 안 띄움
     if(golfSharedKey===searchQ && document.getElementById("golfSharedModal")) return;   // 이미 떠 있음(재생성 방지)
-    var names=searchAnchors.slice(), who0=["나"].concat(names).filter(function(n,i,a){ return a.indexOf(n)===i; }), rows=[], wins={};
-    who0.forEach(function(n){ wins[n]=0; });
+    var names=searchAnchors.slice(), who0=["나"].concat(names).filter(function(n,i,a){ return a.indexOf(n)===i; }), rows=[], wins={}, sum={}, cnt={};
+    who0.forEach(function(n){ wins[n]=0; sum[n]=0; cnt[n]=0; });
     state.entries.forEach(function(e){ roundsOf(e).forEach(function(r){
       if(!(state.golf && state.golf[r.place])) return;   // 실제 골프장만
       var parts={}; Object.keys(r.scores||{}).forEach(function(k){ parts[k]=1; });
@@ -1937,20 +1940,24 @@
       rows.push({date:e.date||"", place:r.place||"(장소)", scores:r.scores||{}});
     }); });
     rows.sort(byDateDesc);
-    rows.forEach(function(o){   // 라운드별 1등(최저타) 집계 — 동타는 모두 1등
+    rows.forEach(function(o){   // 1등(최저타, 동타 모두) 집계 + 평균용 합계
       var vs=who0.map(function(nm){ var v=o.scores[nm]; return (v!=null&&v!==""&&!isNaN(+v))?+v:null; });
+      who0.forEach(function(nm,i){ if(vs[i]!=null){ sum[nm]+=vs[i]; cnt[nm]++; } });
       var nums=vs.filter(function(v){return v!=null;}); if(!nums.length) return;
       var mn=Math.min.apply(null,nums); who0.forEach(function(nm,i){ if(vs[i]===mn) wins[nm]++; });
     });
+    var avgOf=function(nm){ return cnt[nm]? sum[nm]/cnt[nm] : null; };
+    var order=who0.slice().sort(function(a,b){ if(wins[b]!==wins[a]) return wins[b]-wins[a]; var aa=avgOf(a), ab=avgOf(b); if(aa==null) return 1; if(ab==null) return -1; return aa-ab; });   // 우승 많은 순(동률=평균 낮은 순)
     var titleTxt=names.map(esc).join(" · ")+' 함께한 라운딩'+(rows.length?' '+rows.length+'회':'');
-    var winsHtml=who0.map(function(nm){ return '<span class="gsm-win"><i>'+esc(nm)+'</i> '+wins[nm]+'승</span>'; }).join("");
-    var listHtml = rows.length ? rows.map(function(o){
-      var sc=who0.map(function(nm){ var v=o.scores[nm]; return {nm:nm, v:(v!=null&&v!==""&&!isNaN(+v))?+v:null}; });
-      var nums=sc.filter(function(s){return s.v!=null;}).map(function(s){return s.v;}), mn=nums.length?Math.min.apply(null,nums):null;
-      sc.sort(function(a,b){ if(a.v==null&&b.v==null)return 0; if(a.v==null)return 1; if(b.v==null)return -1; return a.v-b.v; });
-      var sstr=sc.map(function(s){ return '<span class="gsm-p'+(s.v!=null&&s.v===mn?" win":"")+'">'+esc(s.nm)+(s.v!=null?" "+s.v:"")+'</span>'; }).join(" ");
-      return '<div class="gsm-row gs-click" data-date="'+o.date+'" title="이 날짜 기록 수정"><span class="gsm-d">'+(o.date?o.date.slice(2).replace(/-/g,"."):"")+'</span> <span class="gsm-pl">'+esc(o.place)+'</span> <span class="gsm-sc">'+sstr+'</span></div>';
-    }).join("") : '<div class="gsm-empty">함께한 골프 기록이 없어요.</div>';
+    var winsHtml=order.map(function(nm){ var a=avgOf(nm); return '<span class="gsm-win"><i>'+esc(nm)+'</i>'+(a!=null?'('+a.toFixed(1)+')':'')+' '+wins[nm]+'승</span>'; }).join("");
+    var listHtml;
+    if(!rows.length){ listHtml='<div class="gsm-empty">함께한 골프 기록이 없어요.</div>'; }
+    else { listHtml='<table class="gsm-tbl"><tbody>'+rows.map(function(o){
+      var vs={}; order.forEach(function(nm){ var v=o.scores[nm]; vs[nm]=(v!=null&&v!==""&&!isNaN(+v))?+v:null; });
+      var nums=order.map(function(nm){ return vs[nm]; }).filter(function(v){ return v!=null; }), mn=nums.length?Math.min.apply(null,nums):null;
+      var cells=order.map(function(nm){ var v=vs[nm]; return '<td class="gsm-p'+(v!=null&&v===mn?" win":"")+'">'+esc(nm)+(v!=null?" "+v:"")+'</td>'; }).join("");
+      return '<tr class="gsm-row gs-click" data-date="'+o.date+'" title="이 날짜 기록 수정"><td class="gsm-d">'+(o.date?o.date.slice(2).replace(/-/g,"."):"")+'</td><td class="gsm-pl">'+esc(o.place)+'</td>'+cells+'</tr>';
+    }).join("")+'</tbody></table>'; }
     closeGolfSharedModal();
     var back=document.createElement("div"); back.className="modal-back"; back.id="golfSharedModal";
     var modal=document.createElement("div"); modal.className="modal gsm-modal";
