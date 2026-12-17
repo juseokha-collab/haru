@@ -831,11 +831,13 @@
   .led-imp.led-imp-cfg{font-weight:400}
   .led-imp:hover{border-color:var(--accent); color:var(--accent-ink)}
   .led-sum{display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; position:sticky; top:0; z-index:5; background:var(--surface); padding:6px 0 8px; box-shadow:0 6px 8px -6px rgba(0,0,0,.15)}
-  .led-s{position:relative; flex:1; min-width:80px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:7px 6px; text-align:center}
-  .led-s .ls-1{display:block; text-align:center}
-  .led-s .ls-1 i{position:absolute; left:10px; top:8px; font-size:11px; font-style:normal; color:var(--ink-3)}
-  .led-s i{font-size:11px; font-style:normal; color:var(--ink-3)}
-  .led-s b{font-size:14px; font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums}
+  .led-s{position:relative; flex:1; min-width:84px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:5px 8px 6px; text-align:center}
+  .led-s .ls-yr{display:flex; align-items:baseline; justify-content:center; gap:4px; margin-bottom:1px; padding-bottom:2px; border-bottom:1px dashed var(--border)}
+  .led-s .ls-yr em{font-style:normal; font-size:9.5px; color:var(--ink-3)}
+  .led-s .ls-yr b{font-size:11px; font-weight:700; color:var(--ink-2); font-variant-numeric:tabular-nums}
+  .led-s .ls-mo{display:flex; align-items:baseline; justify-content:center; gap:5px; margin-top:2px}
+  .led-s .ls-mo em{font-style:normal; font-size:11px; color:var(--ink-3); font-weight:700}
+  .led-s .ls-mo b{font-size:14px; font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums}
   .led-s .ls-sub{margin-top:3px; font-size:10px; color:var(--ink-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .led-s.net{background:color-mix(in srgb,var(--accent) 10%,var(--surface-2)); border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
   .led-s b.pos{color:#2f8f52} .led-s b.neg{color:#e23b3b}
@@ -4584,6 +4586,11 @@
     t.expense=t.card+t.regular+t.cash; t.net=t.income-t.expense-t.invest;   // 투자=지출성(양수 지출/음수 수입)
     return t;
   }
+  function ledYearTotals(yr){   // 연간 누적(1~12월 합)
+    var a={income:0,expense:0,invest:0,net:0};
+    for(var m=1;m<=12;m++){ var t=ledMonthTotals(yr+"-"+pad(m)); a.income+=t.income; a.expense+=t.expense; a.invest+=t.invest; a.net+=t.net; }
+    return a;
+  }
   function renderAdminLedger(){
     var el=$("#adminLedger"); if(!el) return;
     var yr=adminYear==="all"?String(new Date().getFullYear()):adminYear, ym=yr+"-"+pad(ledgerMonth);
@@ -4594,13 +4601,21 @@
     var head=document.createElement("div"); head.className="led-head";
     var cfg=document.createElement("button"); cfg.type="button"; cfg.className="led-imp led-imp-cfg"; cfg.textContent="⚙ 항목"; cfg.title="항목 추가·이름·결제일 편집"; cfg.onclick=openLedgerCats;
     head.appendChild(cfg); el.appendChild(head);
-    var t=ledMonthTotals(ym);
+    var t=ledMonthTotals(ym), ty=ledYearTotals(yr), _y2=yr.slice(2);
     var sum=document.createElement("div"); sum.className="led-sum";
-    var _regNote=ledNoteEff(ym,"regular");   // 지출 칸 2줄: 정기지출 비고
-    sum.innerHTML='<div class="led-s"><span class="ls-1"><i>수입</i> <b>'+wonH(t.income)+'</b></span></div>'+
-      '<div class="led-s"><span class="ls-1"><i>지출</i> <b>'+wonH(t.expense)+'</b></span>'+(_regNote?'<div class="ls-sub">정기 · '+esc(_regNote)+'</div>':'')+'</div>'+
-      '<div class="led-s"><span class="ls-1"><i>투자</i> <b>'+wonH(t.invest)+'</b></span></div>'+
-      '<div class="led-s net"><span class="ls-1"><i>수지</i> <b class="'+(t.net<0?"neg":"pos")+'">'+fmtWon(t.net)+'</b></span></div>';
+    var _regNote=ledNoteEff(ym,"regular");   // 지출 칸 아래: 정기지출 비고
+    function _tile(cls,label,yv,mv,net,sub){   // 2줄: 위=연간 누적, 아래=당월
+      var yStr=net?('<b class="'+(yv<0?"neg":"pos")+'">'+fmtWon(yv)+'</b>'):('<b>'+wonH(yv)+'</b>');
+      var mStr=net?('<b class="'+(mv<0?"neg":"pos")+'">'+fmtWon(mv)+'</b>'):('<b>'+wonH(mv)+'</b>');
+      return '<div class="led-s'+(cls?" "+cls:"")+'">'+
+        '<div class="ls-yr"><em>'+_y2+' 누적</em> '+yStr+'</div>'+
+        '<div class="ls-mo"><em>'+label+'</em> '+mStr+'</div>'+
+        (sub?'<div class="ls-sub">'+sub+'</div>':'')+'</div>';
+    }
+    sum.innerHTML=_tile("","수입",ty.income,t.income,false,"")+
+      _tile("","지출",ty.expense,t.expense,false,(_regNote?'정기 · '+esc(_regNote):""))+
+      _tile("","투자",ty.invest,t.invest,false,"")+
+      _tile("net","수지",ty.net,t.net,true,"");
     el.appendChild(sum);
     LEDGER_GROUPS.forEach(function(g){
       var cats=ledCatsOf(g.k).filter(function(c){ return catActive(c, ym); }); if(!cats.length) return;   // 해당 월 활성 항목만
