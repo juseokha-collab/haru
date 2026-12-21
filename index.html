@@ -3496,8 +3496,11 @@
     $("#adminCody").hidden = (tab!=="cody");
     $("#adminModal").hidden=false;
   }
-  if($("#adminBtn")) $("#adminBtn").onclick=function(){ openAdmin("plan"); };
-  document.addEventListener("click", function(e){ if(e.target && e.target.closest && e.target.closest("#adminBtnM")) openAdmin("plan"); });   // 모바일 관리 버튼(로그인 영역에서 동적 생성)
+  var ADMIN_TABS_=["plan","people","golf","ledger","cody"];
+  function lastAdminTab(){ try{ var t=localStorage.getItem("haru.adminTab"); return ADMIN_TABS_.indexOf(t)>=0 ? t : "plan"; }catch(_){ return "plan"; } }   // 관리 버튼 = 마지막으로 연 탭
+  function saveAdminTab(t){ try{ if(ADMIN_TABS_.indexOf(t)>=0) localStorage.setItem("haru.adminTab", t); }catch(_){} }
+  if($("#adminBtn")) $("#adminBtn").onclick=function(){ openAdmin(lastAdminTab()); };
+  document.addEventListener("click", function(e){ if(e.target && e.target.closest && e.target.closest("#adminBtnM")) openAdmin(lastAdminTab()); });   // 모바일 관리 버튼(로그인 영역에서 동적 생성)
   var adminYear=String(new Date().getFullYear()), adminFindQ="", adminSubFilter={}, adminTab="plan", golfSearchQ="", ledgerMonth=new Date().getMonth()+1, ledChartSel={}, ledApOpenAll=false, ledJumpGroup=null;   // 기본 = 올해 · ledChartSel: 대분류별 추이 대상(null=합계) · ledApOpenAll: 카드 자동이체 명세 전체 펼침 · ledJumpGroup: 렌더 후 스크롤할 대분류
   function setAdminFindPh(){ var fi=$("#adminFind"); if(fi) fi.placeholder = (adminTab==="golf")? "골프장 찾기" : "이름 찾기"; }
   (function(){ var fi=$("#adminFind"); if(!fi) return; fi.addEventListener("input",function(){ var v=this.value.trim();
@@ -3534,7 +3537,7 @@
     $("#adminClose").onclick=close;
     $("#adminTabs").addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b) return; var at=b.getAttribute("data-at");
       var tabs=this.children; for(var i=0;i<tabs.length;i++) tabs[i].classList.toggle("on", tabs[i]===b);
-      adminTab=at; adminFindQ=""; golfSearchQ=""; var _fi=$("#adminFind"); if(_fi) _fi.value=""; setAdminFindPh(); renderAdminYearSel();
+      adminTab=at; saveAdminTab(at); adminFindQ=""; golfSearchQ=""; var _fi=$("#adminFind"); if(_fi) _fi.value=""; setAdminFindPh(); renderAdminYearSel();
       $("#adminPeople").hidden = (at!=="people"); $("#adminGolf").hidden = (at!=="golf"); $("#adminPlan").hidden = (at!=="plan"); $("#adminLedger").hidden = (at!=="ledger"); $("#adminCody").hidden = (at!=="cody");
       if(at==="plan") renderAdminPlan(); else if(at==="golf") renderAdminGolf(); else if(at==="people") renderAdminPeople(); else if(at==="ledger") renderAdminLedger(); else if(at==="cody") renderAdminCody(); });
   })();
