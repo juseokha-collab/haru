@@ -5135,13 +5135,35 @@
     }
   }
 
+  // 업로드 안 된 로컬 변경 표시(haru.dirty): 저장 직후 앱이 닫혀 push가 못 나간 경우, 다음 실행 때 클라우드로 덮어쓰지 않고 병합
+  var saveSeq=0;
+  function setDirty(v){ try{ if(v) localStorage.setItem("haru.dirty","1"); else localStorage.removeItem("haru.dirty"); }catch(e){} }
+  function isDirty(){ try{ return localStorage.getItem("haru.dirty")==="1"; }catch(e){ return false; } }
   function pushNow(){
+    if(timer){ clearTimeout(timer); timer=null; }
     if(!docRef) return;
-    var json=JSON.stringify(HARU.get());
+    var json=JSON.stringify(HARU.get()), seq=saveSeq;
     lastJson=json;
-    docRef.set({ json:json, updatedAt:firebase.firestore.FieldValue.serverTimestamp() }).catch(function(){});
+    docRef.set({ json:json, updatedAt:firebase.firestore.FieldValue.serverTimestamp() }).then(function(){ if(seq===saveSeq) setDirty(false); }).catch(function(){});
   }
   function schedulePush(){ if(timer) clearTimeout(timer); timer=setTimeout(pushNow, 700); }
+  // 앱을 내리거나 닫을 때 대기 중인 업로드 즉시 전송
+  function flushPush(){ if(timer) pushNow(); }
+  document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="hidden") flushPush(); });
+  window.addEventListener("pagehide", flushPush);
+  // 일기(entries)를 날짜별로 병합: 로컬이 더 최근(ts)이거나 클라우드에 없는 날짜면 로컬 것을 유지
+  function mergeLocalEntries(cloud){
+    var loc=HARU.get()||{}, out=(cloud.entries||[]).slice(), idx={}, changed=false;
+    out.forEach(function(e,i){ if(e&&e.date) idx[e.date]=i; });
+    (loc.entries||[]).forEach(function(e){
+      if(!e||!e.date) return;
+      var i=idx[e.date];
+      if(i==null){ out.push(e); idx[e.date]=out.length-1; changed=true; }
+      else if((+e.ts||0) > (+out[i].ts||0)){ out[i]=e; changed=true; }
+    });
+    cloud.entries=out;
+    return changed;
+  }
 
   auth.onAuthStateChanged(function(user){
     renderAuth(user);
@@ -5166,7 +5188,10 @@
       var d=snap.exists?snap.data():null;
       if(d && d.json){
         lastJson=d.json;
-        applying=true; try{ HARU.replace(JSON.parse(d.json), true); }catch(e){} applying=false;
+        var cs=null; try{ cs=JSON.parse(d.json); }catch(e){}
+        var merged = cs && isDirty() && mergeLocalEntries(cs);   // 업로드 못 한 로컬 기록이 있으면 살려서 병합
+        if(cs){ applying=true; try{ HARU.replace(cs, true); }catch(e){} applying=false; }
+        if(merged) pushNow(); else if(cs) setDirty(false);
       }else{
         // 클라우드가 비어 있으면 현재 기기의 로컬 기록을 업로드(최초 이전)
         pushNow();
@@ -5178,7 +5203,7 @@
         applying=true; try{ HARU.replace(JSON.parse(dd.json), true); }catch(e){} applying=false;
       });
     }).catch(function(e){ console.warn("sync load fail", e); });
-    HARU.onSave=function(){ if(applying) return; schedulePush(); };
+    HARU.onSave=function(){ if(applying) return; saveSeq++; setDirty(true); schedulePush(); };
   });
 })();
 </script>
