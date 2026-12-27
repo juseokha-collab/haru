@@ -3642,6 +3642,7 @@
       get:function(date){ if(!ok)return Promise.resolve(null); return store("readonly").then(function(s){ return new Promise(function(res){ var r=s.get(date); r.onsuccess=function(){res(r.result||null);}; r.onerror=function(){res(null);}; }); }).catch(function(){return null;}); },
       set:function(rec){ if(!ok)return Promise.resolve(false); return store("readwrite").then(function(s){ return new Promise(function(res){ var r=s.put(rec); r.onsuccess=function(){res(true);}; r.onerror=function(){res(false);}; }); }).catch(function(){return false;}); },
       del:function(date){ if(!ok)return Promise.resolve(false); return store("readwrite").then(function(s){ return new Promise(function(res){ var r=s.delete(date); r.onsuccess=function(){res(true);}; r.onerror=function(){res(false);}; }); }).catch(function(){return false;}); },
+      clear:function(){ if(!ok)return Promise.resolve(false); return store("readwrite").then(function(s){ return new Promise(function(res){ var r=s.clear(); r.onsuccess=function(){res(true);}; r.onerror=function(){res(false);}; }); }).catch(function(){return false;}); },
       keys:function(){ if(!ok)return Promise.resolve([]); return store("readonly").then(function(s){ return new Promise(function(res){ var r=s.getAllKeys(); r.onsuccess=function(){res(r.result||[]);}; r.onerror=function(){res([]);}; }); }).catch(function(){return [];}); },
       all:function(){ if(!ok)return Promise.resolve([]); return store("readonly").then(function(s){ return new Promise(function(res){ var out=[]; var r=s.openCursor(); r.onsuccess=function(){ var c=r.result; if(c){out.push(c.value); c.continue();} else res(out); }; r.onerror=function(){res(out);}; }); }).catch(function(){return [];}); }
     };
@@ -5108,6 +5109,11 @@
     onSave:null,
     cloudPhoto:null,
     importCloudPhoto:function(rec){ importCloudPhoto(rec); },
+    // 로그아웃 시 이 기기에 남은 개인 기록 삭제(테마·로그인 이메일·탭 등 화면 설정은 유지)
+    wipeLocal:function(){
+      ["haru.journal.v1","haru.dirty","haru.photoSts","haru.photoFull","haru.photoSync"].forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
+      return PhotoDB.clear();
+    },
     localPhotoKeys:function(){ return PhotoDB.keys(); },
     localPhoto:function(date){ return PhotoDB.get(date); }
   };
@@ -5134,12 +5140,35 @@
     if(user){
       var hasPw=(user.providerData||[]).some(function(p){ return p && p.providerId==="password"; });
       area.innerHTML='<span class="auth-user"><span class="auth-dot"></span>'+short(user)+'</span><span class="auth-actions">'+(hasPw?'':'<button class="btn ghost" id="hSetPw" title="이 계정에 비밀번호 로그인 추가">🔑 비밀번호 설정</button>')+'<button class="btn ghost logout-btn" id="hSignOut">로그아웃</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
-      document.getElementById("hSignOut").onclick=function(){ if(unsub){unsub();unsub=null;} auth.signOut(); };
+      document.getElementById("hSignOut").onclick=signOutAndWipe;
       var sp=document.getElementById("hSetPw"); if(sp) sp.onclick=function(){ openAuthModal("link"); };
     }else{
       area.innerHTML='<span class="auth-actions"><button class="btn primary" id="hSignIn">로그인 · 동기화</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
       document.getElementById("hSignIn").onclick=function(){ openAuthModal("login"); };
     }
+  }
+
+  // ---------- 로그아웃: 대기 중인 변경 업로드 → 이 기기의 기록·캐시 삭제 → 새로고침 ----------
+  function signOutAndWipe(){
+    var btn=document.getElementById("hSignOut"); if(btn){ btn.disabled=true; btn.textContent="로그아웃 중…"; }
+    if(timer || isDirty()) pushNow();
+    var flushed=new Promise(function(res){
+      var t=setTimeout(function(){ res(false); }, 8000);
+      db.waitForPendingWrites().then(function(){ clearTimeout(t); res(true); }).catch(function(){ clearTimeout(t); res(false); });
+    });
+    flushed.then(function(ok){
+      if(!ok && !confirm("아직 클라우드에 올라가지 않은 변경이 있어요(네트워크 확인).\n그래도 로그아웃하면 이 기기의 미업로드 기록은 사라집니다. 계속할까요?")){
+        if(btn){ btn.disabled=false; btn.textContent="로그아웃"; } return;
+      }
+      if(unsub){ unsub(); unsub=null; } if(photoUnsub){ photoUnsub(); photoUnsub=null; }
+      HARU.onSave=null; HARU.cloudPhoto=null; docRef=null;
+      auth.signOut()
+        .then(function(){ return HARU.wipeLocal(); })
+        .then(function(){ return db.terminate(); })
+        .then(function(){ return db.clearPersistence(); })
+        .catch(function(e){ console.warn("logout cleanup", e&&e.message); })
+        .then(function(){ location.reload(); });
+    });
   }
 
   // ---------- 로그인: 이메일+비밀번호 (Google은 보조) ----------
