@@ -1473,6 +1473,21 @@
   </div>
 </div>
 
+<div class="modal-back" id="authModalBack" hidden>
+  <form class="modal" role="dialog" aria-modal="true" id="authForm" autocomplete="on">
+    <div class="modal-title" id="authTitle">로그인</div>
+    <div class="modal-msg" id="authMsg"></div>
+    <input class="modal-input" id="authEmail" type="email" name="username" autocomplete="username" placeholder="이메일" required>
+    <input class="modal-input" id="authPw" type="password" name="password" autocomplete="current-password" placeholder="비밀번호" required minlength="6">
+    <input class="modal-input" id="authPw2" type="password" autocomplete="new-password" placeholder="비밀번호 확인" hidden>
+    <div class="modal-msg" id="authErr" style="color:var(--c-fam); margin-top:8px" hidden></div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="authCancel">취소</button>
+      <button type="submit" class="btn primary" id="authOk">로그인</button>
+    </div>
+    <div class="modal-msg" id="authLinks" style="margin-top:12px; font-size:12px"><button type="button" class="linkbtn" id="authReset">비밀번호 재설정 메일</button> · <button type="button" class="linkbtn" id="authGoogle">Google로 로그인</button></div>
+  </form>
+</div>
 <div class="modal-back" id="tModalBack" hidden>
   <div class="modal tmodal" role="dialog" aria-modal="true">
     <div class="modal-title" id="tModalTitle"></div>
@@ -5117,21 +5132,84 @@
   function renderAuth(user, syncing){
     if(!area) return;
     if(user){
-      area.innerHTML='<span class="auth-user"><span class="auth-dot"></span>'+short(user)+'</span><span class="auth-actions"><button class="btn ghost logout-btn" id="hSignOut">로그아웃</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
+      var hasPw=(user.providerData||[]).some(function(p){ return p && p.providerId==="password"; });
+      area.innerHTML='<span class="auth-user"><span class="auth-dot"></span>'+short(user)+'</span><span class="auth-actions">'+(hasPw?'':'<button class="btn ghost" id="hSetPw" title="이 계정에 비밀번호 로그인 추가">🔑 비밀번호 설정</button>')+'<button class="btn ghost logout-btn" id="hSignOut">로그아웃</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
       document.getElementById("hSignOut").onclick=function(){ if(unsub){unsub();unsub=null;} auth.signOut(); };
+      var sp=document.getElementById("hSetPw"); if(sp) sp.onclick=function(){ openAuthModal("link"); };
     }else{
-      area.innerHTML='<span class="auth-actions"><button class="btn primary" id="hSignIn">Google 로그인 · 동기화</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
-      document.getElementById("hSignIn").onclick=function(){
-        var p=new firebase.auth.GoogleAuthProvider();
-        auth.signInWithPopup(p).catch(function(e){
-          var c=e&&e.code;
-          if(c==="auth/popup-closed-by-user" || c==="auth/cancelled-popup-request") return;
-          if(c==="auth/popup-blocked" || c==="auth/operation-not-supported-in-this-environment"){ auth.signInWithRedirect(p); return; }
-          alert("로그인 실패: "+(e&&e.message||e));
-        });
-      };
+      area.innerHTML='<span class="auth-actions"><button class="btn primary" id="hSignIn">로그인 · 동기화</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
+      document.getElementById("hSignIn").onclick=function(){ openAuthModal("login"); };
     }
   }
+
+  // ---------- 로그인: 이메일+비밀번호 (Google은 보조) ----------
+  function googleSignIn(){
+    var p=new firebase.auth.GoogleAuthProvider();
+    return auth.signInWithPopup(p).catch(function(e){
+      var c=e&&e.code;
+      if(c==="auth/popup-closed-by-user" || c==="auth/cancelled-popup-request") return;
+      if(c==="auth/popup-blocked" || c==="auth/operation-not-supported-in-this-environment"){ auth.signInWithRedirect(p); return; }
+      alert("로그인 실패: "+(e&&e.message||e));
+    });
+  }
+  function authErrText(e){
+    var c=(e&&e.code)||"";
+    if(c==="auth/operation-not-allowed") return "이메일/비밀번호 로그인이 아직 꺼져 있어요. Firebase 콘솔 → Authentication → 로그인 방법에서 '이메일/비밀번호'를 사용 설정해 주세요.";
+    if(c==="auth/invalid-credential"||c==="auth/wrong-password"||c==="auth/user-not-found"||c==="auth/invalid-login-credentials") return "이메일 또는 비밀번호가 맞지 않아요. 처음이라면 Google로 로그인한 뒤 '🔑 비밀번호 설정'을 먼저 해 주세요.";
+    if(c==="auth/invalid-email") return "이메일 형식이 올바르지 않아요.";
+    if(c==="auth/weak-password") return "비밀번호는 6자 이상이어야 해요.";
+    if(c==="auth/too-many-requests") return "시도가 너무 많아요. 잠시 후 다시 해 주세요.";
+    if(c==="auth/requires-recent-login") return "보안을 위해 다시 로그인이 필요해요. 로그아웃 후 Google로 로그인하고 바로 설정해 주세요.";
+    if(c==="auth/provider-already-linked") return "이미 비밀번호가 설정된 계정이에요.";
+    if(c==="auth/email-already-in-use"||c==="auth/credential-already-in-use") return "이 이메일로 만든 다른 계정이 이미 있어요.";
+    if(c==="auth/network-request-failed") return "네트워크 연결을 확인해 주세요.";
+    return "실패: "+((e&&e.message)||e);
+  }
+  var authMode="login";
+  function $a(id){ return document.getElementById(id); }
+  function authErr(t){ var el=$a("authErr"); el.textContent=t||""; el.hidden=!t; }
+  function openAuthModal(mode){
+    authMode=mode; authErr("");
+    var link=(mode==="link"), u=auth.currentUser;
+    $a("authTitle").textContent= link? "비밀번호 설정" : "로그인";
+    $a("authMsg").textContent= link? "지금 계정("+((u&&u.email)||"")+")에 비밀번호를 추가해요. 이후엔 이메일+비밀번호로 로그인할 수 있고, 기존 기록이 그대로 이어져요." : "";
+    $a("authMsg").hidden=!link;
+    var em=$a("authEmail"); em.value= link? ((u&&u.email)||"") : (localStorage.getItem("haru.loginEmail")||""); em.readOnly=link;
+    $a("authPw").value=""; $a("authPw").autocomplete= link? "new-password" : "current-password";
+    $a("authPw2").value=""; $a("authPw2").hidden=!link; $a("authPw2").required=link;
+    $a("authOk").textContent= link? "설정" : "로그인";
+    $a("authLinks").hidden=link;
+    $a("authModalBack").hidden=false;
+    setTimeout(function(){ (em.value? $a("authPw") : em).focus(); }, 30);
+  }
+  function closeAuthModal(){ $a("authModalBack").hidden=true; }
+  $a("authCancel").onclick=closeAuthModal;
+  $a("authModalBack").addEventListener("click", function(e){ if(e.target===this) closeAuthModal(); });
+  $a("authGoogle").onclick=function(){ closeAuthModal(); googleSignIn(); };
+  $a("authReset").onclick=function(){
+    var em=$a("authEmail").value.trim(); if(!em){ authErr("이메일을 먼저 입력해 주세요."); $a("authEmail").focus(); return; }
+    auth.sendPasswordResetEmail(em).then(function(){ authErr(""); $a("authMsg").hidden=false; $a("authMsg").textContent=em+" 로 비밀번호 재설정 메일을 보냈어요."; }).catch(function(e){ authErr(authErrText(e)); });
+  };
+  $a("authForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    var em=$a("authEmail").value.trim(), pw=$a("authPw").value, ok=$a("authOk");
+    if(pw.length<6){ authErr("비밀번호는 6자 이상이어야 해요."); return; }
+    ok.disabled=true; authErr("");
+    var done=function(){ ok.disabled=false; };
+    if(authMode==="link"){
+      if(pw!==$a("authPw2").value){ authErr("비밀번호 확인이 일치하지 않아요."); done(); return; }
+      var u=auth.currentUser; if(!u){ done(); closeAuthModal(); return; }
+      u.linkWithCredential(firebase.auth.EmailAuthProvider.credential(em, pw)).then(function(){
+        try{ localStorage.setItem("haru.loginEmail", em); }catch(_){}
+        done(); closeAuthModal(); renderAuth(auth.currentUser); alert("비밀번호가 설정됐어요. 다음부터 이메일+비밀번호로 로그인하세요.");
+      }).catch(function(e){ done(); authErr(authErrText(e)); });
+    } else {
+      auth.signInWithEmailAndPassword(em, pw).then(function(){
+        try{ localStorage.setItem("haru.loginEmail", em); }catch(_){}
+        done(); closeAuthModal();
+      }).catch(function(e){ done(); authErr(authErrText(e)); });
+    }
+  });
 
   // 업로드 안 된 로컬 변경 표시(haru.dirty): 저장 직후 앱이 닫혀 push가 못 나간 경우, 다음 실행 때 클라우드로 덮어쓰지 않고 병합
   var saveSeq=0;
