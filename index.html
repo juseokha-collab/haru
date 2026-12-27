@@ -5203,13 +5203,13 @@
     $a("authTitle").textContent= link? "비밀번호 설정" : "로그인";
     $a("authMsg").textContent= link? "지금 계정("+((u&&u.email)||"")+")에 비밀번호를 추가해요. 이후엔 이메일+비밀번호로 로그인할 수 있고, 기존 기록이 그대로 이어져요." : "";
     $a("authMsg").hidden=!link;
-    var em=$a("authEmail"); em.value= link? ((u&&u.email)||"") : (localStorage.getItem("haru.loginEmail")||""); em.readOnly=link;
+    var em=$a("authEmail"); em.value= link? ((u&&u.email)||"") : ""; em.readOnly=link; try{ localStorage.removeItem("haru.loginEmail"); }catch(_){}   // 로그인 이메일은 매번 직접 입력(기기에 저장 안 함)
     $a("authPw").value=""; $a("authPw").autocomplete= link? "new-password" : "current-password";
     $a("authPw2").value=""; $a("authPw2").hidden=!link; $a("authPw2").required=link;
     $a("authOk").textContent= link? "설정" : "로그인";
     $a("authLinks").hidden=link;
     $a("authModalBack").hidden=false;
-    setTimeout(function(){ (em.value? $a("authPw") : em).focus(); }, 30);
+    setTimeout(function(){ (link? $a("authPw") : em).focus(); }, 30);
   }
   function closeAuthModal(){ $a("authModalBack").hidden=true; }
   $a("authCancel").onclick=closeAuthModal;
@@ -5229,12 +5229,10 @@
       if(pw!==$a("authPw2").value){ authErr("비밀번호 확인이 일치하지 않아요."); done(); return; }
       var u=auth.currentUser; if(!u){ done(); closeAuthModal(); return; }
       u.linkWithCredential(firebase.auth.EmailAuthProvider.credential(em, pw)).then(function(){
-        try{ localStorage.setItem("haru.loginEmail", em); }catch(_){}
         done(); closeAuthModal(); renderAuth(auth.currentUser); alert("비밀번호가 설정됐어요. 다음부터 이메일+비밀번호로 로그인하세요.");
       }).catch(function(e){ done(); authErr(authErrText(e)); });
     } else {
       auth.signInWithEmailAndPassword(em, pw).then(function(){
-        try{ localStorage.setItem("haru.loginEmail", em); }catch(_){}
         done(); closeAuthModal();
       }).catch(function(e){ done(); authErr(authErrText(e)); });
     }
