@@ -1582,6 +1582,7 @@
   state.ledger = state.ledger || {};        // 가계부: {"YYYY-MM":{cells:{catId:금액}, note}}
   state.dayColors = state.dayColors || {};   // 달력 일자별 배경색 {"YYYY-MM-DD":"#hex"}
   state.dayColorsPrev = state.dayColorsPrev || {};   // 같은 색 재클릭 시 되돌릴 직전 색
+  state.photoIdx = state.photoIdx || {};   // 사진 색인(클라우드 동기화용): {date: ts(업로드 성공 시각) | -ts(삭제 표시)}
   state.wardrobe = state.wardrobe || {};   // 코디: {catKey:{size,fit,colors:[hex],avoid,items:[{brand,color,store,url,memo}]}}
   state.ledgerCats = (state.ledgerCats && state.ledgerCats.length) ? state.ledgerCats : defaultLedgerCats();
   migrateLedgerCats();
@@ -5106,7 +5107,7 @@
     get:function(){ return state; },
     replace:function(s, keepDraft){
       if(!s || !Array.isArray(s.entries)) return;
-      state={ people:s.people||{}, entries:s.entries||[], events:s.events||[], golf:s.golf||{}, todos:s.todos||[], plans:s.plans||[], subcats:s.subcats||[], relNames:s.relNames||{}, ledger:s.ledger||{}, ledgerCats:(s.ledgerCats&&s.ledgerCats.length)?s.ledgerCats:defaultLedgerCats(), ledgerAccounts:s.ledgerAccounts||[], dayColors:s.dayColors||{}, dayColorsPrev:s.dayColorsPrev||{}, wardrobe:s.wardrobe||{} };
+      state={ people:s.people||{}, entries:s.entries||[], events:s.events||[], golf:s.golf||{}, todos:s.todos||[], plans:s.plans||[], subcats:s.subcats||[], relNames:s.relNames||{}, ledger:s.ledger||{}, ledgerCats:(s.ledgerCats&&s.ledgerCats.length)?s.ledgerCats:defaultLedgerCats(), ledgerAccounts:s.ledgerAccounts||[], dayColors:s.dayColors||{}, dayColorsPrev:s.dayColorsPrev||{}, wardrobe:s.wardrobe||{}, photoIdx:s.photoIdx||{} };
       migrateLedgerCats();
       migrateReflections();
       mergeDuplicateDates();
@@ -5122,6 +5123,10 @@
       ["haru.journal.v1","haru.dirty","haru.photoSts","haru.photoFull","haru.photoSync"].forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
       return PhotoDB.clear();
     },
+    photoIdx:function(){ return state.photoIdx||{}; },
+    photoIdxMerge:function(map){ state.photoIdx=state.photoIdx||{}; var ch=false; Object.keys(map).forEach(function(d){ if(!(d in state.photoIdx)){ state.photoIdx[d]=map[d]; ch=true; } }); if(ch) save(); },
+    photoIdxPut:function(date, ts){ state.photoIdx=state.photoIdx||{}; if(state.photoIdx[date]===ts) return; state.photoIdx[date]=ts; save(); },
+    removeLocalPhoto:function(date){ delete photoDates[date]; return PhotoDB.del(date).then(function(){ refreshPhotoUI(); }); },
     localPhotoKeys:function(){ return PhotoDB.keys(); },
     localPhoto:function(date){ return PhotoDB.get(date); }
   };
@@ -5285,36 +5290,50 @@
     // Today's Photo 동기화 (사진 1장 = 문서 1개)
     var photoCol=db.collection("users").doc(user.uid).collection("photos");
     HARU.cloudPhoto={
-      set:function(date,rec){ photoCol.doc(date).set({img:rec.img, caption:rec.caption||"", zoom:(+rec.zoom)||1, ox:(+rec.ox)||0, oy:(+rec.oy)||0, ts:rec.ts||Date.now(), sts:firebase.firestore.FieldValue.serverTimestamp()}).catch(function(e){ console.warn("photo upload", e&&e.message); }); },
-      del:function(date){ photoCol.doc(date).delete().catch(function(){}); }
+      // 업로드가 서버에 반영된 뒤에만 색인(photoIdx)에 기록 → 실패하면 다음 맞춤에서 다시 올림
+      set:function(date,rec){ var ts=+rec.ts||Date.now(); return photoCol.doc(date).set({img:rec.img, caption:rec.caption||"", zoom:(+rec.zoom)||1, ox:(+rec.ox)||0, oy:(+rec.oy)||0, ts:ts, sts:firebase.firestore.FieldValue.serverTimestamp()}).then(function(){ HARU.photoIdxPut(date, ts); }).catch(function(e){ console.warn("photo upload", date, e&&e.message); }); },
+      del:function(date){ var ts=Date.now(); HARU.photoIdxPut(date, -ts); return photoCol.doc(date).delete().catch(function(){}); }
     };
+    function imp(doc){ if(!doc||!doc.exists) return; var v=doc.data(); if(!v||!v.img) return; try{ HARU.importCloudPhoto({date:doc.id, img:v.img, caption:v.caption||"", zoom:(+v.zoom)||1, ox:(+v.ox)||0, oy:(+v.oy)||0, ts:v.ts||0}); }catch(e){} }
+    // 새 사진 즉시 수신(서버 도착 시각 sts 기준)
     (function(){
-      // 사진 동기화: 기기 시계(ts)가 아닌 서버 도착 시각(sts) 기준 실시간 수신 → 늦게 올라간 사진도 놓치지 않음
-      function imp(doc){ var v=doc.data(); if(!v||!v.img) return; try{ HARU.importCloudPhoto({date:doc.id, img:v.img, caption:v.caption||"", zoom:(+v.zoom)||1, ox:(+v.ox)||0, oy:(+v.oy)||0, ts:v.ts||0}); }catch(e){} }
-      function listen(){
-        var lastSts=+(localStorage.getItem("haru.photoSts")||0);
-        photoUnsub=photoCol.where("sts",">",firebase.firestore.Timestamp.fromMillis(lastSts)).onSnapshot(function(snap){
-          var mx=+(localStorage.getItem("haru.photoSts")||0);
-          snap.docChanges().forEach(function(ch){
-            if(ch.type==="removed" || ch.doc.metadata.hasPendingWrites) return;
-            imp(ch.doc);
-            var s=ch.doc.get("sts"); if(s && s.toMillis && s.toMillis()>mx) mx=s.toMillis();
-          });
-          localStorage.setItem("haru.photoSts", String(mx));
-        }, function(e){ console.warn("photo sync", e&&e.message); });
-      }
-      // 기기별 1회 전체 맞춤(기존 방식에서 누락된 사진 복구 · sts 없는 예전 사진 포함)
-      if(localStorage.getItem("haru.photoFull")!=="1"){
-        photoCol.get().then(function(snap){
-          var mx=0, cloudTs={}; snap.forEach(function(doc){ imp(doc); cloudTs[doc.id]=+doc.get("ts")||0; var s=doc.get("sts"); if(s && s.toMillis && s.toMillis()>mx) mx=s.toMillis(); });
-          localStorage.setItem("haru.photoSts", String(mx)); localStorage.setItem("haru.photoFull","1"); listen();
-          // 이 기기에만 있는(또는 더 최신인) 사진은 업로드
-          if(HARU.localPhotoKeys) HARU.localPhotoKeys().then(function(ks){ ks.forEach(function(k){
-            HARU.localPhoto(k).then(function(rec){ if(rec && rec.img && (!(k in cloudTs) || (+rec.ts||0) > cloudTs[k])) HARU.cloudPhoto && HARU.cloudPhoto.set(k, rec); });
-          }); }).catch(function(){});
-        }).catch(function(e){ console.warn("photo full sync", e&&e.message); listen(); });
-      } else listen();
+      var lastSts=+(localStorage.getItem("haru.photoSts")||Date.now());
+      photoUnsub=photoCol.where("sts",">",firebase.firestore.Timestamp.fromMillis(lastSts)).onSnapshot(function(snap){
+        var mx=+(localStorage.getItem("haru.photoSts")||0);
+        snap.docChanges().forEach(function(ch){
+          if(ch.type==="removed" || ch.doc.metadata.hasPendingWrites) return;
+          imp(ch.doc);
+          var s=ch.doc.get("sts"); if(s && s.toMillis && s.toMillis()>mx) mx=s.toMillis();
+        });
+        if(mx) localStorage.setItem("haru.photoSts", String(mx));
+      }, function(e){ console.warn("photo sync", e&&e.message); });
     })();
+    // 사진 맞춤: 동기화된 색인(photoIdx)과 이 기기 사진 비교 → 없는 건 내려받고, 이 기기에만 있는 건 올림
+    var recBusy=false, recAgain=false;
+    function reconcilePhotos(){
+      if(recBusy){ recAgain=true; return; } recBusy=true;
+      var uid=user.uid;
+      var idxP = Object.keys(HARU.photoIdx()).length ? Promise.resolve() :
+        // 색인이 아직 없으면(최초) 클라우드 목록으로 한 번 만듦
+        photoCol.get().then(function(snap){ var m={}; snap.forEach(function(doc){ var t=+doc.get("ts")||0; if(t) m[doc.id]=t; imp(doc); }); HARU.photoIdxMerge(m); });
+      idxP.then(function(){ return HARU.localPhotoKeys(); }).then(function(keys){
+        var local={};
+        return Promise.all(keys.map(function(k){ return HARU.localPhoto(k).then(function(r){ if(r&&r.img) local[k]=+r.ts||0; }); })).then(function(){ return local; });
+      }).then(function(local){
+        if(!auth.currentUser || auth.currentUser.uid!==uid) return;
+        var idx=HARU.photoIdx(), jobs=[];
+        Object.keys(idx).forEach(function(d){ var t=+idx[d]||0;
+          if(t<0){ if((d in local) && local[d] < -t) jobs.push(HARU.removeLocalPhoto(d)); return; }   // 다른 기기에서 삭제
+          if(!(d in local) || local[d] < t) jobs.push(photoCol.doc(d).get().then(imp).catch(function(){}));   // 없거나 옛것 → 받기
+        });
+        Object.keys(local).forEach(function(d){ var t=+idx[d]||0;
+          if(t<0 && local[d] < -t) return;                     // 삭제 표시된 사진은 올리지 않음
+          if(!(d in idx) || local[d] > Math.abs(t)) jobs.push(HARU.localPhoto(d).then(function(rec){ if(rec&&rec.img) return HARU.cloudPhoto.set(d, rec); }));   // 이 기기에만/더 최신 → 올리기
+        });
+        return Promise.all(jobs);
+      }).catch(function(e){ console.warn("photo reconcile", e&&e.message); })
+        .then(function(){ recBusy=false; if(recAgain){ recAgain=false; setTimeout(reconcilePhotos, 500); } });
+    }
     docRef.get().then(function(snap){
       var d=snap.exists?snap.data():null;
       if(d && d.json){
@@ -5323,15 +5342,18 @@
         var merged = cs && isDirty() && mergeLocalEntries(cs);   // 업로드 못 한 로컬 기록이 있으면 살려서 병합
         if(cs){ applying=true; try{ HARU.replace(cs, true); }catch(e){} applying=false; }
         if(merged) pushNow(); else if(cs) setDirty(false);
+        reconcilePhotos();
       }else{
         // 클라우드가 비어 있으면 현재 기기의 로컬 기록을 업로드(최초 이전)
         pushNow();
+        reconcilePhotos();
       }
       unsub=docRef.onSnapshot(function(doc){
         if(!doc.exists || doc.metadata.hasPendingWrites) return;
         var dd=doc.data(); if(!dd || !dd.json || dd.json===lastJson) return;
         lastJson=dd.json;
         applying=true; try{ HARU.replace(JSON.parse(dd.json), true); }catch(e){} applying=false;
+        reconcilePhotos();   // 다른 기기에서 사진 색인이 바뀌었을 수 있음
       });
     }).catch(function(e){ console.warn("sync load fail", e); });
     HARU.onSave=function(){ if(applying) return; saveSeq++; setDirty(true); schedulePush(); };
