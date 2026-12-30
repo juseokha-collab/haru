@@ -5152,9 +5152,11 @@
     if(!area) return;
     if(user){
       var hasPw=(user.providerData||[]).some(function(p){ return p && p.providerId==="password"; });
-      area.innerHTML='<span class="auth-user"><span class="auth-dot"></span>'+short(user)+'</span><span class="auth-actions">'+(hasPw?'':'<button class="btn ghost" id="hSetPw" title="이 계정에 비밀번호 로그인 추가">🔑 비밀번호 설정</button>')+'<button class="btn ghost logout-btn" id="hSignOut">로그아웃</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
+      area.innerHTML='<span class="auth-user"><span class="auth-dot"></span>'+short(user)+'</span><button type="button" class="btn ghost" id="syncLbl" hidden style="color:#e5484d;font-weight:700">⚠ 동기화 실패</button><span class="auth-actions">'+(hasPw?'':'<button class="btn ghost" id="hSetPw" title="이 계정에 비밀번호 로그인 추가">🔑 비밀번호 설정</button>')+'<button class="btn ghost logout-btn" id="hSignOut">로그아웃</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
       document.getElementById("hSignOut").onclick=signOutAndWipe;
       var sp=document.getElementById("hSetPw"); if(sp) sp.onclick=function(){ openAuthModal("link"); };
+      var sl=document.getElementById("syncLbl"); if(sl) sl.onclick=function(){ alert("동기화 실패\n\n"+(syncSt.msg||"")+"\n\n이 기기의 기록은 그대로 보관돼 있어요. 화면을 캡처해 알려주세요."); };
+      setSync(syncSt.s, syncSt.msg);
     }else{
       area.innerHTML='<span class="auth-actions"><button class="btn primary" id="hSignIn">로그인 · 동기화</button><button class="btn ghost admin-m" id="adminBtnM" title="관리">⚙ 관리</button></span>';
       document.getElementById("hSignIn").onclick=function(){ openAuthModal("login"); };
@@ -5164,10 +5166,10 @@
   // ---------- 로그아웃: 대기 중인 변경 업로드 → 이 기기의 기록·캐시 삭제 → 새로고침 ----------
   function signOutAndWipe(){
     var btn=document.getElementById("hSignOut"); if(btn){ btn.disabled=true; btn.textContent="로그아웃 중…"; }
-    if(timer || isDirty()) pushNow();
+    var pushed=(timer || isDirty()) ? pushNow() : Promise.resolve();
     var flushed=new Promise(function(res){
       var t=setTimeout(function(){ res(false); }, 8000);
-      db.waitForPendingWrites().then(function(){ clearTimeout(t); res(true); }).catch(function(){ clearTimeout(t); res(false); });
+      pushed.then(function(){ return db.waitForPendingWrites(); }).then(function(){ clearTimeout(t); res(syncSt.s!=="err" && !isDirty()); }).catch(function(){ clearTimeout(t); res(false); });
     });
     flushed.then(function(ok){
       if(!ok && !confirm("아직 클라우드에 올라가지 않은 변경이 있어요(네트워크 확인).\n그래도 로그아웃하면 이 기기의 미업로드 기록은 사라집니다. 계속할까요?")){
@@ -5265,12 +5267,40 @@
   var saveSeq=0;
   function setDirty(v){ try{ if(v) localStorage.setItem("haru.dirty","1"); else localStorage.removeItem("haru.dirty"); }catch(e){} }
   function isDirty(){ try{ return localStorage.getItem("haru.dirty")==="1"; }catch(e){ return false; } }
+  // 동기화 상태 표시(이름 옆 점): 초록=동기화됨 · 주황=올리는 중 · 빨강=실패(눌러서 이유 보기)
+  var syncSt={s:"ok", msg:""};
+  function setSync(s, msg){
+    syncSt={s:s, msg:msg||""};
+    var dot=document.querySelector("#authArea .auth-dot"), lab=document.getElementById("syncLbl");
+    var tip= s==="err" ? "동기화 실패: "+(msg||"") : s==="pend" ? "올리는 중…" : "동기화됨"+(msg?" · "+msg:"");
+    if(dot){ dot.style.background= s==="err"?"#e5484d" : s==="pend"?"#f5a524" : ""; dot.title=tip; }
+    if(lab){ lab.hidden=(s!=="err"); lab.title=tip; }
+  }
+  // Firestore 문서 1MB 한도: 크면 gzip으로 압축해 저장(gz 필드), 읽을 땐 둘 다 지원
+  function encodeState(json){
+    var bytes=new TextEncoder().encode(json);
+    if(bytes.length < 900000 || !window.CompressionStream) return Promise.resolve({ payload:{json:json}, info:Math.round(bytes.length/1024)+"KB" });
+    return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer().then(function(ab){
+      return { payload:{ gz:firebase.firestore.Blob.fromUint8Array(new Uint8Array(ab)), rawLen:bytes.length }, info:Math.round(bytes.length/1024)+"KB→"+Math.round(ab.byteLength/1024)+"KB(압축)" };
+    });
+  }
+  function docJson(d){
+    if(!d) return Promise.resolve(null);
+    if(d.json) return Promise.resolve(d.json);
+    if(d.gz){
+      if(!window.DecompressionStream) return Promise.reject(new Error("이 브라우저는 압축 해제를 지원하지 않아요(브라우저 업데이트 필요)"));
+      return new Response(new Blob([d.gz.toUint8Array()]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    }
+    return Promise.resolve(null);
+  }
   function pushNow(){
     if(timer){ clearTimeout(timer); timer=null; }
-    if(!docRef) return;
-    var json=JSON.stringify(HARU.get()), seq=saveSeq;
-    lastJson=json;
-    docRef.set({ json:json, updatedAt:firebase.firestore.FieldValue.serverTimestamp() }).then(function(){ if(seq===saveSeq) setDirty(false); }).catch(function(){});
+    if(!docRef) return Promise.resolve();
+    var ref=docRef, json=JSON.stringify(HARU.get()), seq=saveSeq, info="";
+    lastJson=json; setSync("pend");
+    return encodeState(json).then(function(r){ info=r.info; r.payload.updatedAt=firebase.firestore.FieldValue.serverTimestamp(); return ref.set(r.payload); })
+      .then(function(){ if(seq===saveSeq) setDirty(false); setSync("ok", info); })
+      .catch(function(e){ console.warn("sync push fail", e); setSync("err", ((e&&e.message)||String(e))+(info?" ("+info+")":"")); });
   }
   function schedulePush(){ if(timer) clearTimeout(timer); timer=setTimeout(pushNow, 700); }
   // 앱을 내리거나 닫을 때 대기 중인 업로드 즉시 전송
@@ -5362,28 +5392,38 @@
       }).catch(function(e){ console.warn("photo reconcile", e&&e.message); })
         .then(function(){ recBusy=false; if(recAgain){ recAgain=false; setTimeout(reconcilePhotos, 500); } });
     }
+    var myRef=docRef;
     docRef.get().then(function(snap){
       var d=snap.exists?snap.data():null;
-      if(d && d.json){
-        lastJson=d.json;
-        var cs=null; try{ cs=JSON.parse(d.json); }catch(e){}
-        var merged = cs && (isDirty() || wasAnon) && mergeLocalEntries(cs);   // 업로드 못 한 로컬 기록이 있으면 살려서 병합
-        if(cs){ applying=true; try{ HARU.replace(cs, true); }catch(e){} applying=false; }
-        if(merged) pushNow(); else if(cs) setDirty(false);
-        reconcilePhotos();
-      }else{
-        // 클라우드가 비어 있으면 현재 기기의 로컬 기록을 업로드(최초 이전)
-        pushNow();
-        reconcilePhotos();
-      }
-      unsub=docRef.onSnapshot(function(doc){
-        if(!doc.exists || doc.metadata.hasPendingWrites) return;
-        var dd=doc.data(); if(!dd || !dd.json || dd.json===lastJson) return;
-        lastJson=dd.json;
-        applying=true; try{ HARU.replace(JSON.parse(dd.json), true); }catch(e){} applying=false;
-        reconcilePhotos();   // 다른 기기에서 사진 색인이 바뀌었을 수 있음
+      return docJson(d).then(function(js){
+        if(docRef!==myRef) return;
+        if(js){
+          lastJson=js;
+          var cs=null; try{ cs=JSON.parse(js); }catch(e){}
+          var merged = cs && (isDirty() || wasAnon) && mergeLocalEntries(cs);   // 업로드 못 한 로컬 기록이 있으면 살려서 병합
+          if(cs){ applying=true; try{ HARU.replace(cs, true); }catch(e){} applying=false; }
+          if(merged) pushNow(); else if(cs){ setDirty(false); setSync("ok"); }
+          reconcilePhotos();
+        }else if(!d){
+          // 클라우드가 비어 있으면 현재 기기의 로컬 기록을 업로드(최초 이전)
+          pushNow();
+          reconcilePhotos();
+        }else{ setSync("err", "클라우드 기록을 읽을 수 없어요"); return; }   // 문서는 있는데 못 읽음 → 덮어쓰지 않음
+        unsub=myRef.onSnapshot(function(doc){
+          if(!doc.exists || doc.metadata.hasPendingWrites) return;
+          docJson(doc.data()).then(function(js2){
+            if(!js2 || js2===lastJson || docRef!==myRef) return;
+            lastJson=js2;
+            var cs2=null; try{ cs2=JSON.parse(js2); }catch(e){ return; }
+            // 아직 못 올린 이 기기의 기록(업로드 실패·전송 대기)은 덮지 않고 병합
+            var m2 = isDirty() && mergeLocalEntries(cs2);
+            applying=true; try{ HARU.replace(cs2, true); }catch(e){} applying=false;
+            if(m2 && syncSt.s!=="err") pushNow();   // 실패 상태면 반복 업로드하지 않음
+            reconcilePhotos();   // 다른 기기에서 사진 색인이 바뀌었을 수 있음
+          }).catch(function(e){ setSync("err", (e&&e.message)||String(e)); });
+        });
       });
-    }).catch(function(e){ console.warn("sync load fail", e); });
+    }).catch(function(e){ console.warn("sync load fail", e); setSync("err", "불러오기 실패: "+((e&&e.message)||e)); });
     HARU.onSave=function(){ if(applying) return; saveSeq++; setDirty(true); schedulePush(); };
   });
 })();
